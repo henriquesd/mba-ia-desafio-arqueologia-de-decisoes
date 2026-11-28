@@ -1,0 +1,44 @@
+@startuml horalis-c2
+!include <C4/C4_Container>
+
+title Horalis - C4 nível 2 (containers) - estado atual
+
+Person(equipe, "Equipe da clínica", "Recepção, profissionais e admin.")
+Person(paciente, "Paciente")
+
+System_Ext(app, "App do paciente", "Mobile, fora do repositório.")
+System_Ext(whatsapp, "WhatsApp Cloud API (Meta)", "Lembrete principal.")
+System_Ext(twilio, "Twilio", "SMS de fallback.")
+System_Ext(sentry, "Sentry", "Erros.")
+
+System_Boundary(horalis, "Horalis") {
+    Container(nginx, "nginx", "nginx 1.27", "Servidor web: serve public/ e repassa PHP ao app. Em produção fica atrás de um balanceador de carga.")
+    Container(web, "app", "PHP 8.2 FPM, Laravel 10, Blade", "Painel web, API /api/v1 e /health. Na subida espera o banco e roda as migrations.")
+    Container(worker, "worker", "PHP 8.2, Laravel queue:work", "Processa as filas notificacoes e default: envia os lembretes.")
+    Container(scheduler, "scheduler", "PHP 8.2, Laravel schedule:work", "Roda lembretes:enfileirar a cada 10 minutos.")
+    ContainerDb(postgres, "postgres", "PostgreSQL 16 (RDS em produção)", "Banco único, schema public, tenant_id nas tabelas da clínica; cpf e notas_clinicas cifrados.")
+    ContainerDb(redis, "redis", "Redis 7.2 (ElastiCache em produção)", "Fila, cache, sessões e travas de lembrete.")
+    ContainerDb(s3, "s3", "S3 (Amazon S3 em produção; s3mock em dev)", "Bucket privado horalis-anexos.")
+}
+
+Rel(equipe, nginx, "Usa o painel", "HTTPS")
+Rel(paciente, app, "Usa", "Interface do app mobile")
+Rel(app, nginx, "Chama a API v1", "HTTPS/JSON, Bearer token")
+Rel(nginx, web, "Repassa requisições PHP", "FastCGI, porta 9000")
+Rel(web, postgres, "Lê e grava", "SQL/TCP 5432 (pdo_pgsql)")
+Rel(web, redis, "Sessões, cache e despacho de jobs", "RESP/TCP 6379 (predis)")
+Rel(web, s3, "Grava anexos e gera URL pré-assinada", "HTTPS, API S3")
+Rel(equipe, s3, "Baixa anexo pela URL pré-assinada", "HTTPS")
+Rel(scheduler, postgres, "Busca agendamentos das próximas 24h", "SQL/TCP 5432")
+Rel(scheduler, redis, "Enfileira EnviarLembreteAgendamento e trava por agendamento", "RESP/TCP 6379")
+Rel(worker, redis, "Consome a fila notificacoes", "RESP/TCP 6379")
+Rel(worker, postgres, "Lê agendamento e grava lembrete_enviado_em", "SQL/TCP 5432")
+Rel(worker, whatsapp, "Envia lembrete por template", "HTTPS/JSON (Graph API)")
+Rel(worker, twilio, "Envia SMS de fallback", "HTTPS/REST")
+Rel(web, sentry, "Envia exceções", "HTTPS (sentry-laravel)")
+Rel(worker, sentry, "Envia exceções", "HTTPS (sentry-laravel)")
+
+SHOW_LEGEND()
+
+right footer generated with AI
+@enduml
